@@ -91,6 +91,11 @@ function renderProfile(u) {
     currentContact = u.contact || '';
     currentEmail = u.email || '';
     currentEmailVerified = !!u.email_verified;
+    // 邮箱弹窗在 account/profile.js 里，读的是它自己作用域里的 currentEmail / currentEmailVerified。
+    // 拆模块前这几个变量和渲染在同一个闭包里，拆开后必须把最新状态递过去 ——
+    // 漏了这一步，弹窗会一直以为「没绑邮箱」（输入框空、徽章不显示、解绑与订阅区也藏起来）。
+    // 调用要放在 innerHTML 之前：邮箱那一格由资料页提供的 caEmailCellHTML 渲染，它读同一份状态。
+    if (typeof window.caOnProfile === 'function') window.caOnProfile(u);
     // 总览页只读：编辑按钮由资料页提供的回调渲染（资料页才有对应弹窗），
     // 所以按钮的 data-act 字面量只出现在 account/profile.js 里。
     var editBtn = function (which) {
