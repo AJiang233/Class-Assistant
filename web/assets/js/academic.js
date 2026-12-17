@@ -217,7 +217,7 @@ async function doPasswordLogin() {
     btn.disabled = true; btn.textContent = '登录中…';
     document.getElementById('bindError').classList.remove('show');
     try {
-        var res = await api('/api/academic/login', {
+        var res = await api('/api/academic/login/preview', {
             method: 'POST',
             body: JSON.stringify({ student_id: studentId, password: password })
         });
@@ -225,12 +225,13 @@ async function doPasswordLogin() {
         var d = res.data || {};
         // 账号开了多因子认证：切到第二步回填验证码
         if (d.mfaRequired) { enterMfaStep(d); return; }
+        if (!riskAckChecked() || !(await confirmBindingIdentity('academic', res.data))) return;
         showFormSuccess('bindSuccess', '绑定成功，正在加载数据…');
         await loadStatus();
     } catch (err) {
         showFormError('bindError', err.message);
     } finally {
-        btn.disabled = false; btn.textContent = '登录并绑定';
+        btn.disabled = false; btn.textContent = '登录并预览';
         // 请求期间用户可能取消了勾选，恢复按钮时以勾选状态为准
         applyRiskAck();
     }
@@ -295,7 +296,7 @@ function startMfaCountdown(seconds) {
     }, 1000);
 }
 
-/** 第二步：提交验证码完成绑定 */
+/** 第二步：提交验证码验证并预览 */
 async function doMfaVerify() {
     if (!requireRiskAck()) return;
     var code = document.getElementById('mfaCode').value.trim();
@@ -306,14 +307,15 @@ async function doMfaVerify() {
     btn.disabled = true; btn.textContent = '验证中…';
     document.getElementById('bindError').classList.remove('show');
     try {
-        await api('/api/academic/mfa/verify', { method: 'POST', body: JSON.stringify({ token: mfaToken, code: code }) });
+        var res = await api('/api/academic/mfa/verify/preview', { method: 'POST', body: JSON.stringify({ token: mfaToken, code: code }) });
         resetMfaStep();
+        if (!riskAckChecked() || !(await confirmBindingIdentity('academic', res.data))) return;
         showFormSuccess('bindSuccess', '绑定成功，正在加载数据…');
         await loadStatus();
     } catch (err) {
         showFormError('bindError', err.message);
     } finally {
-        btn.disabled = false; btn.textContent = '完成绑定';
+        btn.disabled = false; btn.textContent = '验证并预览';
     }
 }
 
@@ -324,17 +326,18 @@ async function doBind() {
     var cookies = extractCookie(input.value);
     if (!cookies) { showFormError('bindError', '请先粘贴教务系统的 Cookie'); return; }
     var btn = document.getElementById('bindBtn');
-    btn.disabled = true; btn.textContent = '绑定中…';
+    btn.disabled = true; btn.textContent = '读取身份…';
     document.getElementById('bindError').classList.remove('show');
     try {
-        await api('/api/academic/bind', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
-        showFormSuccess('bindSuccess', '绑定成功，正在加载数据…');
+        var res = await api('/api/academic/bind/preview', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
         input.value = '';
+        if (!riskAckChecked() || !(await confirmBindingIdentity('academic', res.data))) return;
+        showFormSuccess('bindSuccess', '绑定成功，正在加载数据…');
         await loadStatus();
     } catch (err) {
         showFormError('bindError', err.message);
     } finally {
-        btn.disabled = false; btn.textContent = '绑定';
+        btn.disabled = false; btn.textContent = '预览身份';
         applyRiskAck();
     }
 }

@@ -283,7 +283,7 @@ describe('学习通授权准入', () => {
     const binding = fakeBinding();
     const env = upstreamEnv(binding, { DB: fakeDb({ ...CONSENT_ROW, chaoxing: 0 }) });
 
-    for (const path of ['/api/chaoxing/bind', '/api/chaoxing/bind/preview', '/api/chaoxing/login']) {
+    for (const path of ['/api/chaoxing/bind', '/api/chaoxing/bind/preview', '/api/chaoxing/login', '/api/chaoxing/login/preview']) {
       const res = await worker.fetch(
         await authedRequest(path, {
           method: 'POST',

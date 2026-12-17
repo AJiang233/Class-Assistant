@@ -1153,7 +1153,7 @@ if ('serviceWorker' in navigator) {
     if (event.data.type === 'ca-shell-updated') {
       if (hasUnsavedInput()) return;
       location.reload();
-    } else if (event.data.type === 'ca-shell-navigate' && event.data.url) {
+    } else if (event.data.type === 'ca-shell-navigate' && event.data.url && window === window.top) {
       // 点通知的兜底路由（issue #84 项 11）：老 Safari 没有 client.navigate，SW 把目标地址
       // 交到这里自己跳。location.href 带查询串（如 /?view=notices&id=3），加载后由
       // index.js / 子页面按深链自行路由，与 client.navigate 的效果一致。

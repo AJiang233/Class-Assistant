@@ -34,7 +34,7 @@ test('MOOC 账号卡渲染学号与真实姓名，而不是内部别名', () => 
 });
 
 test('绑定成功提示优先显示姓名（App 内登录用户没看清小窗时能确认账号）', () => {
-  const body = functionBody(ACCOUNT, 'bindMoocWithCookies');
+  const body = functionBody(ACCOUNT, 'finishBindingPreview');
   assert.match(body, /bound\.realName \|\| bound\.account/, '提示不能只回显内部别名');
 });
 

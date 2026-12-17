@@ -178,7 +178,8 @@ var bindChaoxing = null;
 var bindMooc = null;
 var bindMfaToken = '';
 var bindMfaTimer = null;
-var bindCxPreview = null;
+// 关闭或替换弹窗后，忽略旧请求迟到的结果。
+var bindGeneration = 0;
 var bindFlashTimer = null;
 
 function bindById(id) { return document.getElementById(id); }
@@ -446,7 +447,7 @@ function renderMoocBinding(data) {
         + '<p class="bind-hint">'
         + (native
             ? '登录交给你在 App 内自己完成，服务端只接管 Cookie；需要时也可以用粘贴 Cookie 兜底。'
-            : '服务端会先读一次课程列表验证登录态，验证通过才保存。')
+            : '服务端会先读一次课程列表验证登录态，确认身份后才保存。')
         + 'Cookie 只用于读课程 / 作业 / 测验，不保存账号密码。</p>';
 }
 
@@ -510,6 +511,7 @@ async function loadMoocBinding() {
 
 // ===== 绑定弹窗 =====
 function openBindModal(title, html) {
+    bindGeneration++;
     bindById('accountBindTitle').textContent = title;
     bindById('accountBindBody').innerHTML = html;
     bindById('accountBindModal').classList.add('show');
@@ -517,11 +519,27 @@ function openBindModal(title, html) {
 }
 
 function closeBindModal() {
+    bindGeneration++;
+    bindById('accountBindBody').textContent = '';
     var modal = bindById('accountBindModal');
     if (modal) modal.classList.remove('show');
     document.body.style.overflow = '';
     bindMfaToken = '';
     if (bindMfaTimer) { clearInterval(bindMfaTimer); bindMfaTimer = null; }
+}
+
+async function finishBindingPreview(provider, data) {
+    if (!data || !data.previewToken) {
+        bindToggleError('未取得身份预览，请刷新页面后重试');
+        return;
+    }
+    closeBindModal();
+    var bound = await confirmBindingIdentity(provider, data);
+    if (!bound) return;
+    var labels = { academic: '教务系统', chaoxing: '学习通', mooc: '中国大学MOOC' };
+    await ({ academic: loadAcademicBinding, chaoxing: loadChaoxingBinding, mooc: loadMoocBinding })[provider]();
+    var name = bound.realName || bound.account;
+    bindFlash(labels[provider] + '绑定成功' + (name ? '：' + name : ''));
 }
 
 // ===== 教务绑定 =====
@@ -575,13 +593,14 @@ function openAcademicPasswordStep() {
         + '<input class="form-input" id="acBindPassword" type="password" autocomplete="current-password" placeholder="统一身份认证密码"></div>'
         + bindRiskAckHTML()
         + '<div class="bind-actions">'
-        + '<button class="btn btn-primary" type="button" data-act="academic-bind-password">登录并绑定</button>'
+        + '<button class="btn btn-primary" type="button" data-act="academic-bind-password">登录并预览</button>'
         + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
         + '</div>'
         + '<p class="bind-hint">密码只用于这一次登录，不会保存在本机；勾选告知后会直接提交给学校统一身份认证。</p>');
 }
 
 async function submitAcademicPassword() {
+    var generation = bindGeneration;
     bindToggleError('');
     var risk = bindById('acBindRisk');
     if (!risk || !risk.checked) { bindToggleError('请先勾选风险告知'); return; }
@@ -594,24 +613,24 @@ async function submitAcademicPassword() {
     var btn = document.querySelector('#accountBindBody [data-act="academic-bind-password"]');
     if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
     try {
-        var res = await api('/api/academic/login', {
+        var res = await api('/api/academic/login/preview', {
             method: 'POST',
             body: JSON.stringify({ student_id: sid, password: pwd })
         });
+        if (generation !== bindGeneration) return;
         var d = res.data || {};
         if (pwdEl) pwdEl.value = '';
         if (d.mfaRequired) { enterAcademicMfaStep(d); return; }
-        closeBindModal();
-        await loadAcademicBinding();
-        bindFlash('教务系统绑定成功');
+        await finishBindingPreview('academic', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         if (err && err.code === 'ACADEMIC_CONSENT_REQUIRED') {
             bindToggleError('尚未开启教务授权，请先在「用户协议与授权」中开启');
         } else {
             bindToggleError((err && err.message) || '登录失败');
         }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '登录并绑定'; }
+        if (btn) { btn.disabled = false; btn.textContent = '登录并预览'; }
     }
 }
 
@@ -628,7 +647,7 @@ function enterAcademicMfaStep(d) {
         + '<input class="form-input" id="acBindMfaCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="短信验证码"></div>'
         + '<div class="bind-actions">'
         + '<button class="btn btn-outline" type="button" id="acBindMfaSendBtn" data-act="academic-mfa-send">获取验证码</button>'
-        + '<button class="btn btn-primary" type="button" data-act="academic-mfa-verify">完成绑定</button>'
+        + '<button class="btn btn-primary" type="button" data-act="academic-mfa-verify">预览身份</button>'
         + '</div>'
         + '<button class="btn btn-outline btn-block" type="button" data-act="academic-bind-back">返回上一步</button>');
     var code = bindById('acBindMfaCode');
@@ -675,6 +694,7 @@ function startBindMfaCountdown(seconds) {
 }
 
 async function verifyAcademicMfa() {
+    var generation = bindGeneration;
     bindToggleError('');
     var codeEl = bindById('acBindMfaCode');
     var code = (codeEl && codeEl.value || '').trim();
@@ -683,14 +703,13 @@ async function verifyAcademicMfa() {
     var btn = document.querySelector('#accountBindBody [data-act="academic-mfa-verify"]');
     if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
     try {
-        await api('/api/academic/mfa/verify', { method: 'POST', body: JSON.stringify({ token: bindMfaToken, code: code }) });
-        closeBindModal();
-        await loadAcademicBinding();
-        bindFlash('教务系统绑定成功');
+        var res = await api('/api/academic/mfa/verify/preview', { method: 'POST', body: JSON.stringify({ token: bindMfaToken, code: code }) });
+        if (generation === bindGeneration) await finishBindingPreview('academic', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         bindToggleError((err && err.message) || '验证失败');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '完成绑定'; }
+        if (btn) { btn.disabled = false; btn.textContent = '预览身份'; }
     }
 }
 
@@ -714,13 +733,14 @@ function openAcademicCookieStep() {
         + '<textarea class="form-input" id="acBindCookie" rows="5" placeholder="JSESSIONID=...; route=..."></textarea></div>'
         + bindRiskAckHTML()
         + '<div class="bind-actions">'
-        + '<button class="btn btn-primary" type="button" data-act="academic-bind-cookie">提交绑定</button>'
+        + '<button class="btn btn-primary" type="button" data-act="academic-bind-cookie">预览身份</button>'
         + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
         + '</div>'
         + '<p class="bind-hint">Cookie 只用于读取数据；如果教务登录态过期，需要重新获取。</p>');
 }
 
 async function submitAcademicCookie() {
+    var generation = bindGeneration;
     bindToggleError('');
     var risk = bindById('acBindRisk');
     if (!risk || !risk.checked) { bindToggleError('请先勾选风险告知'); return; }
@@ -728,17 +748,16 @@ async function submitAcademicCookie() {
     var cookies = extractBindCookie(input && input.value);
     if (!cookies) { bindToggleError('请先粘贴教务系统的 Cookie'); return; }
     var btn = document.querySelector('#accountBindBody [data-act="academic-bind-cookie"]');
-    if (btn) { btn.disabled = true; btn.textContent = '绑定中…'; }
+    if (btn) { btn.disabled = true; btn.textContent = '读取身份…'; }
     try { localStorage.setItem(BIND_RISK_ACK_KEY, '1'); } catch (e) {}
     try {
-        await api('/api/academic/bind', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
-        closeBindModal();
-        await loadAcademicBinding();
-        bindFlash('教务系统绑定成功');
+        var res = await api('/api/academic/bind/preview', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
+        if (generation === bindGeneration) await finishBindingPreview('academic', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         bindToggleError((err && err.message) || '绑定失败');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '提交绑定'; }
+        if (btn) { btn.disabled = false; btn.textContent = '预览身份'; }
     }
 }
 
@@ -765,13 +784,14 @@ function openChaoxingPasswordStep() {
         + '<div class="form-field"><label class="form-label" for="cxPassword">密码</label>'
         + '<input class="form-input" id="cxPassword" type="password" autocomplete="current-password" placeholder="学习通密码"></div>'
         + '<div class="bind-actions">'
-        + '<button class="btn btn-primary" type="button" data-act="chaoxing-bind-password">登录并绑定</button>'
+        + '<button class="btn btn-primary" type="button" data-act="chaoxing-bind-password">登录并预览</button>'
         + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
         + '</div>'
         + '<p class="bind-hint">学习通触发人机验证时，网页端无法完成，请改用「App 内登录」或粘贴 Cookie。</p>');
 }
 
 async function submitChaoxingPassword() {
+    var generation = bindGeneration;
     bindToggleError('');
     var accEl = bindById('cxAccount');
     var pwdEl = bindById('cxPassword');
@@ -781,11 +801,11 @@ async function submitChaoxingPassword() {
     var btn = document.querySelector('#accountBindBody [data-act="chaoxing-bind-password"]');
     if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
     try {
-        await api('/api/chaoxing/login', { method: 'POST', body: JSON.stringify({ account: account, password: password }) });
-        closeBindModal();
-        await loadChaoxingBinding();
-        bindFlash('学习通绑定成功');
+        var res = await api('/api/chaoxing/login/preview', { method: 'POST', body: JSON.stringify({ account: account, password: password }) });
+        if (pwdEl) pwdEl.value = '';
+        if (generation === bindGeneration) await finishBindingPreview('chaoxing', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         if (err && err.code === 'CHAOXING_NEED_CAPTCHA') {
             openBindModal('学习通需要人机验证', ''
                 + '<div class="form-error show" id="bindModalError">学习通要求人机验证，网页端无法完成。</div>'
@@ -799,7 +819,7 @@ async function submitChaoxingPassword() {
         }
         bindToggleError((err && err.message) || '登录失败');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '登录并绑定'; }
+        if (btn) { btn.disabled = false; btn.textContent = '登录并预览'; }
     }
 }
 
@@ -825,25 +845,18 @@ async function submitChaoxingCookie() {
 }
 
 async function previewChaoxingBind(cookies, account) {
-    bindCxPreview = { cookies: cookies, account: account || '', realName: '', courseCount: 0, matched: null };
     openBindModal('确认学习通身份', ''
         + '<div class="form-error" id="bindModalError"></div>'
         + '<p class="bind-hint">正在读取学习通身份…</p>');
+    var generation = bindGeneration;
     try {
         var res = await api('/api/chaoxing/bind/preview', {
             method: 'POST',
             body: JSON.stringify({ cookies: cookies, account: account || '' })
         });
-        var d = res.data || {};
-        bindCxPreview = {
-            cookies: cookies,
-            account: d.account || account || '',
-            realName: d.realName || '',
-            courseCount: d.courseCount || 0,
-            matched: (d.matched === undefined ? null : d.matched)
-        };
-        renderChaoxingPreview(bindCxPreview);
+        if (generation === bindGeneration) await finishBindingPreview('chaoxing', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         if (err && err.code === 'CHAOXING_CONSENT_REQUIRED') {
             openBindModal('需要开启学习通授权', ''
                 + '<p class="bind-text">还没有开启「学习通」授权。开启后才能预览与保存学习通绑定。</p>'
@@ -857,63 +870,9 @@ async function previewChaoxingBind(cookies, account) {
         openBindModal('无法读取学习通身份', ''
             + '<div class="form-error show" id="bindModalError">' + esc((err && err.message) || '预览失败') + '</div>'
             + '<div class="bind-actions">'
-            + '<button class="btn btn-primary" type="button" data-act="chaoxing-preview-retry">重试</button>'
+            + '<button class="btn btn-primary" type="button" data-act="begin-chaoxing-bind" data-arg="cookie">重新粘贴 Cookie</button>'
             + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
             + '</div>');
-    }
-}
-
-function renderChaoxingPreview(d) {
-    var matched = d.matched;
-    var canConfirm = matched !== false;
-    var identity = ''
-        + '<div class="bind-identity bind-identity-preview">'
-        + '<span class="bind-avatar" aria-hidden="true">' + esc(d.realName ? String(d.realName).charAt(0) : '通') + '</span>'
-        + '<div class="bind-identity-main"><p class="bind-name">' + (d.realName ? esc(d.realName) : '未读取到姓名') + '</p>'
-        + '<p class="bind-id">' + (d.account ? '账号 ' + esc(d.account) + ' · ' : '')
-        + '识别到 ' + (Number(d.courseCount) || 0) + ' 门课程</p></div>'
-        + '</div>';
-    var warn = '';
-    if (matched === false) {
-        warn = '<p class="bind-warn">识别到的姓名与你的班级账号姓名不一致，绑定会被拒绝。请确认登录的是自己的学习通账号。</p>';
-    } else if (!d.realName) {
-        warn = '<label class="consent-check bind-risk"><input type="checkbox" id="cxRiskWarn">'
-            + '<span>没有读取到姓名，无法自动核对身份。我确认这是我本人的学习通账号。</span></label>';
-    }
-    openBindModal('确认学习通身份', ''
-        + '<p class="bind-text">请确认这是你本人的学习通账号，确认后才会保存绑定。</p>'
-        + identity
-        + '<div class="info-list bind-meta"><div class="info-row"><span class="k">姓名比对</span><span class="v">'
-        + (matched === true ? '一致' : (matched === false ? '不一致' : '未取到姓名，需手动确认'))
-        + '</span></div></div>'
-        + warn
-        + '<div class="form-error" id="bindModalError"></div>'
-        + '<div class="bind-actions">'
-        + '<button class="btn btn-primary" type="button" data-act="chaoxing-bind-confirm"' + (canConfirm ? '' : ' disabled') + '>确认绑定</button>'
-        + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
-        + '</div>'
-        + '<p class="bind-hint">姓名比对是弱校验：学习通可能不返回姓名，或返回的姓名与班级账号不完全一致。绑定后随时可解绑。</p>');
-}
-
-async function confirmChaoxingBind() {
-    bindToggleError('');
-    var warn = bindById('cxRiskWarn');
-    if (warn && !warn.checked) { bindToggleError('请先勾选确认'); return; }
-    if (!bindCxPreview || !bindCxPreview.cookies) { bindToggleError('登录信息已失效，请重新登录学习通'); return; }
-    var btn = document.querySelector('#accountBindBody [data-act="chaoxing-bind-confirm"]');
-    if (btn) { btn.disabled = true; btn.textContent = '绑定中…'; }
-    try {
-        await api('/api/chaoxing/bind', {
-            method: 'POST',
-            body: JSON.stringify({ cookies: bindCxPreview.cookies, account: bindCxPreview.account })
-        });
-        closeBindModal();
-        await loadChaoxingBinding();
-        bindFlash('学习通绑定成功');
-    } catch (err) {
-        bindToggleError((err && err.message) || '绑定失败');
-    } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '确认绑定'; }
     }
 }
 
@@ -945,7 +904,7 @@ window.__caMoocCancel = function () {
 
 // ===== 中国大学MOOC 绑定 =====
 // 与学习通不同，MOOC 没有账号密码接口（后端 /login 恒 501），绑定只有一条落库路径：
-// POST /api/mooc/bind { cookies }，由服务端读一次课程列表验证登录态。Cookie 从哪来分两种：
+// 先 POST /api/mooc/bind/preview 校验身份，确认后再向 /bind 提交票据。Cookie 来源有两种：
 //   - App 内：原生小窗打开 icourse163 真实登录页（CAHost.startMoocLogin），登录完成后原生
 //     把整条 Cookie 回传本页（__caMoocCookies）；
 //   - 网页版：跨域读不到 icourse163 的 Cookie（登录页在 reg.icourse163.org 的 SPA iframe 里），
@@ -953,9 +912,6 @@ window.__caMoocCancel = function () {
 // 两条路共用 bindMoocWithCookies，失败文案也只写一份，避免「App 内」和「粘贴」两种入口
 // 各说一套、改一处漏一处。
 //
-// 这里不学学习通的「先预览身份、再确认落库」（issue #107）：MOOC 的 /bind 本身就要读课程
-// 列表，成功即证明登录态有效；失败的 /bind 不落库，也就不存在「预览通过、确认时已失效」的
-// 中间窗口，多一步只会让 App 内登录回传之后还要用户再点一次确认。
 function beginMoocBind(mode) {
     var c = consentData && consentData.consent;
     // 本地已知没开 MOOC 授权时先拦一下，省一次必然 403 的请求；状态没取到就不拦，
@@ -996,28 +952,25 @@ function moocBindErrorText(err) {
 }
 
 /**
- * 两条路共用：拿到整条 Cookie（原生回传 / 用户粘贴）后落库。
+ * 两条路共用：拿到整条 Cookie（原生回传 / 用户粘贴）后预览。
  *
- * 先切到绑定页并开一个「正在绑定」弹窗：原生登录窗关闭后焦点已经回到本页，如果什么都不
- * 显示，用户会以为按钮没生效；/bind 要真出网读一次课程列表，通常要几秒。
+ * 先切到绑定页并开一个「预览身份」弹窗：原生登录窗关闭后焦点已经回到本页，如果什么都不
+ * 显示，用户会以为按钮没生效；/bind/preview 要真出网读一次课程列表，通常要几秒。
  *
  * 失败后不复用旧 Cookie 重试：MOOC_EXPIRED 说明这份凭据已经不可用，再点只会重复同一个
  * 错误；直接给「App 重新登录 / 重新粘贴」入口，让用户换一份。授权类失败单独走授权弹窗，
  * 因为那不是 Cookie 的问题，换十份 Cookie 也没用。
  */
 async function bindMoocWithCookies(cookies) {
-    openBindModal('正在绑定中国大学MOOC', ''
+    openBindModal('预览中国大学MOOC身份', ''
         + '<div class="form-error" id="bindModalError"></div>'
-        + '<p class="bind-hint">正在验证中国大学MOOC登录态，并读取课程列表…</p>');
+        + '<p class="bind-hint">正在读取账号信息与课程列表…</p>');
+    var generation = bindGeneration;
     try {
-        var res = await api('/api/mooc/bind', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
-        var bound = (res && res.data) || {};
-        closeBindModal();
-        await loadMoocBinding();
-        // 把服务端读出来的账号带进提示：App 内登录时用户可能没看清小窗里提示的是哪个账号，
-        // 绑定成功后至少能在页面上确认一次（1.4.5 的教训是绑错号用户完全无感）。
-        bindFlash('中国大学MOOC绑定成功' + (bound.realName || bound.account ? '：' + (bound.realName || bound.account) : ''));
+        var res = await api('/api/mooc/bind/preview', { method: 'POST', body: JSON.stringify({ cookies: cookies }) });
+        if (generation === bindGeneration) await finishBindingPreview('mooc', res.data);
     } catch (err) {
+        if (generation !== bindGeneration) return;
         if (err && err.code === 'MOOC_CONSENT_REQUIRED') { openMoocConsentPrompt(err && err.message); return; }
         var native = bindNativeMooc();
         openBindModal('无法绑定中国大学MOOC', ''
@@ -1038,7 +991,7 @@ function openMoocCookieStep() {
         + '<div class="form-field"><label class="form-label" for="moocCookie">Cookie</label>'
         + '<textarea class="form-input" id="moocCookie" rows="5" placeholder="NTESSTUDYSI=...; P_INFO=...; ..."></textarea></div>'
         + '<div class="bind-actions">'
-        + '<button class="btn btn-primary" type="button" data-act="mooc-bind-cookie">验证并绑定</button>'
+        + '<button class="btn btn-primary" type="button" data-act="mooc-bind-cookie">预览身份</button>'
         + '<button class="btn btn-outline" type="button" data-act="close-account-bind">取消</button>'
         + '</div>'
         + '<p class="bind-hint">服务端会用这份 Cookie 读一次课程列表来验证登录态，验证通过才保存；'
@@ -1050,8 +1003,8 @@ async function submitMoocCookie() {
     var input = bindById('moocCookie');
     var cookies = extractBindCookie(input && input.value);
     if (!cookies) { bindToggleError('请先粘贴中国大学MOOC的 Cookie'); return; }
-    // 按钮不必自己 disabled：bindMoocWithCookies 会立刻把弹窗内容换成「正在绑定」，
-    // 原来的「验证并绑定」按钮已经从 DOM 里消失，点不出第二次。
+    // 按钮不必自己 disabled：bindMoocWithCookies 会立刻把弹窗内容换成「预览身份」，
+    // 原来的「预览身份」按钮已经从 DOM 里消失，点不出第二次。
     await bindMoocWithCookies(cookies);
 }
 
@@ -1175,10 +1128,6 @@ delegate(document, 'click', '[data-act="academic-bind-back"]', function () { ope
 delegate(document, 'click', '[data-act="academic-bind-cookie"]', function () { submitAcademicCookie(); });
 delegate(document, 'click', '[data-act="chaoxing-bind-password"]', function () { submitChaoxingPassword(); });
 delegate(document, 'click', '[data-act="chaoxing-bind-cookie"]', function () { submitChaoxingCookie(); });
-delegate(document, 'click', '[data-act="chaoxing-preview-retry"]', function () {
-    if (bindCxPreview && bindCxPreview.cookies) previewChaoxingBind(bindCxPreview.cookies, bindCxPreview.account);
-});
-delegate(document, 'click', '[data-act="chaoxing-bind-confirm"]', function () { confirmChaoxingBind(); });
 delegate(document, 'click', '[data-act="academic-unbind"]', function () { askUnbind('academic'); });
 delegate(document, 'click', '[data-act="chaoxing-unbind"]', function () { askUnbind('chaoxing'); });
 delegate(document, 'click', '[data-act="mooc-unbind"]', function () { askUnbind('mooc'); });

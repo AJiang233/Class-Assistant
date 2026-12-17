@@ -377,6 +377,9 @@ describe('教务接口的授权拦截', () => {
 
     const blocked = [
       ['/api/academic/bind', 'POST'],
+      ['/api/academic/bind/preview', 'POST'],
+      ['/api/academic/login/preview', 'POST'],
+      ['/api/academic/mfa/verify/preview', 'POST'],
       ['/api/academic/login', 'POST'],
       ['/api/academic/mfa/send', 'POST'],
       ['/api/academic/mfa/verify', 'POST'],

@@ -623,6 +623,38 @@ test('点通知：已有同源窗口时导航并聚焦，不再新开', async ()
   assert.deepEqual(opened, []);
 });
 
+for (const mode of ['navigate', 'message', 'only-iframe', 'legacy', 'replaced']) {
+  test('点通知：iframe 排第一时只在顶层打开详情 ' + mode, async () => {
+    const sw = loadSW(async () => ok('x'));
+    const calls = [];
+    const child = {
+      url: ORIGIN + '/affairs/', frameType: mode === 'legacy' ? undefined : 'nested',
+      async navigate() { calls.push('child'); }, async focus() { calls.push('child'); },
+      postMessage() { calls.push('child'); }
+    };
+    const shell = {
+      url: ORIGIN + '/', frameType: mode === 'legacy' ? undefined : 'top-level',
+      async navigate(url) {
+        if (mode === 'message') return null;
+        calls.push(url);
+        if (mode === 'replaced') return { async focus() { calls.push('focus'); } };
+      },
+      async focus() { calls.push(mode === 'replaced' ? 'old-window' : 'focus'); },
+      postMessage(msg) { calls.push(msg.type, msg.url); }
+    };
+    sw.self.clients = {
+      async matchAll() { return mode === 'only-iframe' ? [child] : [child, shell]; },
+      async openWindow(url) { calls.push('open', url); }
+    };
+    const waits = [];
+    const url = '/?view=notices&id=3';
+    sw.handlers.notificationclick({ notification: { close() {}, data: { url } }, waitUntil(p) { waits.push(p); } });
+    await Promise.all(waits);
+    assert.deepEqual(calls, mode === 'only-iframe' ? ['open', ORIGIN + url]
+      : mode === 'message' ? ['ca-shell-navigate', ORIGIN + url, 'focus'] : [ORIGIN + url, 'focus']);
+  });
+}
+
 test('点通知：没有打开的窗口时新开一个', async () => {
   const sw = loadSW(async () => ok('x'));
   const opened = [];

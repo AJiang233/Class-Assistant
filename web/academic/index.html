@@ -60,7 +60,7 @@
 
                     <div id="appBindBox" hidden>
                         <button type="button" class="btn btn-primary btn-block" id="appBindBtn">一键绑定教务系统</button>
-                        <p class="ac-note">在应用内打开教务系统登录页，登录完成后自动回跳并绑定，最省事。</p>
+                        <p class="ac-note">在应用内打开教务系统登录页，登录后请核对姓名与学号，确认后才会保存绑定。</p>
                         <div class="ac-divider"><span>或者</span></div>
                     </div>
 
@@ -76,7 +76,7 @@
                             <input class="form-input" type="password" id="acPassword" placeholder="密码" autocomplete="current-password">
                             <p class="ac-note">密码只用于这一次登录：服务端登录成功后只保留会话凭据，<b>不保存也不记录你的密码</b>。</p>
                         </div>
-                        <button type="button" class="btn btn-primary btn-block" id="pwdLoginBtn">登录并绑定</button>
+                        <button type="button" class="btn btn-primary btn-block" id="pwdLoginBtn">登录并预览</button>
                     </div>
 
                     <!-- 路径一 · 第二步：统一身份认证要求多因子（短信/邮箱验证码） -->
@@ -90,7 +90,7 @@
                             </div>
                             <p class="ac-note">验证码会发到你绑定的手机或邮箱。没收到就点「获取验证码」重发，2 分钟内有效。</p>
                         </div>
-                        <button type="button" class="btn btn-primary btn-block" id="mfaVerifyBtn">完成绑定</button>
+                        <button type="button" class="btn btn-primary btn-block" id="mfaVerifyBtn">验证并预览</button>
                         <button type="button" class="btn btn-outline btn-block mt-8" id="mfaBackBtn">返回上一步</button>
                     </div>
 
@@ -111,7 +111,7 @@
                             <label class="form-label" for="cookieInput">教务系统 Cookie</label>
                             <textarea class="form-input" id="cookieInput" rows="4" placeholder="Cookie: xxx=yyy; aaa=bbb; ...（直接粘贴整段 cURL 也能自动识别）" autocomplete="off"></textarea>
                         </div>
-                        <button type="button" class="btn btn-outline" id="bindBtn">绑定</button>
+                        <button type="button" class="btn btn-outline" id="bindBtn">预览身份</button>
                     </details>
                 </div>
             </div>
@@ -206,6 +206,7 @@
     </div>
 
     <script src="../assets/js/app.js"></script>
+    <script src="../assets/js/bindingConfirmation.js"></script>
     <script src="../assets/js/academic.js"></script>
 </body>
 </html>

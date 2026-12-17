@@ -17,7 +17,7 @@ const PREFIX = '/api/mooc/';
  *
  * 路由清单（语义见私有仓 src/routes/mooc.js）：
  * - GET    /api/mooc/status          绑定状态 + 已缓存课程数
- * - POST   /api/mooc/bind            用上报的 Cookie 绑定（body: { cookies, account? }）
+ * - POST   /api/mooc/bind          确认预览（previewToken, confirmed, acknowledged?）
  * - POST   /api/mooc/bind/preview    先预览身份、不落库（只读）
  * - POST   /api/mooc/login           恒 501：icourse163 是 SPA 登录，服务端代登录不可行
  * - DELETE /api/mooc/bind            解绑并清缓存

@@ -4,7 +4,7 @@
   原生不代填、也不碰主 WebView）。登录成功由原生检测 Cookie 后回调网页，主页面原地不动。
 
   窗口本身（宽度 / 高度 / 透明背景）在 MainActivity.showChaoxingLogin 里设置，
-  这里只画内容：圆角卡片 + 标题栏 + WebView + 底部「完成绑定」。
+  这里只画内容：圆角卡片 + 标题栏 + WebView + 底部「预览身份」。
 -->
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -56,7 +56,7 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- 底部：「完成绑定」在检测到 _uid 之前保持禁用（见 MainActivity.refreshChaoxingLoginState） -->
+        <!-- 底部：「预览身份」在检测到 _uid 之前保持禁用（见 MainActivity.refreshChaoxingLoginState） -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -80,7 +80,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:enabled="false"
-                android:text="完成绑定" />
+                android:text="预览身份" />
         </LinearLayout>
     </LinearLayout>
 

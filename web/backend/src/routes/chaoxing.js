@@ -26,9 +26,9 @@ const PREFIX = '/api/chaoxing/';
  *
  * 路由清单（语义见私有仓）：
  * - GET    /api/chaoxing/status          绑定状态 + 已缓存课程数
- * - POST   /api/chaoxing/bind            用上报的 Cookie 绑定（body: { cookies, account? }）
+ * - POST   /api/chaoxing/bind          确认预览（previewToken, confirmed, acknowledged?）
  * - POST   /api/chaoxing/bind/preview    先预览身份、不落库（body: { cookies, account? }）
- * - POST   /api/chaoxing/login           账号 + 密码代登录并绑定（body: { account, password }）
+ * - POST   /api/chaoxing/login/preview 账号密码登录后预览（account, password）
  * - DELETE /api/chaoxing/bind            解绑并清缓存
  * - GET    /api/chaoxing/courses         课程列表（?refresh=1 强制重抓）
  * - GET    /api/chaoxing/works           作业（?courseId= 单门；?refresh=1 强制重抓）
@@ -151,6 +151,7 @@ function touchesChaoxing(method, url) {
   if (method === 'POST') {
     return path === PREFIX + 'bind'
       || path === PREFIX + 'bind/preview'
+      || path === PREFIX + 'login/preview'
       || path === PREFIX + 'login';
   }
 

@@ -64,6 +64,18 @@ class AcademicBindFlowTest {
     }
 
     @Test
+    fun `教务先预览，确认才提交票据，取消不提交`() {
+        assertTrue(upload.contains("/api/academic/bind/preview"))
+        assertTrue(upload.contains("optString(\"studentNo\")"))
+        assertTrue(upload.contains("optString(\"realName\")"))
+        assertTrue(upload.contains(".setNegativeButton(\"取消\")"))
+        assertTrue(upload.contains(".setPositiveButton(\"确认绑定\")"))
+        assertTrue(upload.contains("uploadAcademicCookies(true, ticket)"))
+        assertTrue(upload.contains("put(\"confirmed\", true)"))
+        assertTrue(upload.contains("generation != academicLoginGeneration"))
+    }
+
+    @Test
     fun `上报失败不能结束流程`() {
         assertTrue("没解析出 uploadAcademicCookies，正则要跟着代码走", upload.isNotBlank())
         assertTrue(

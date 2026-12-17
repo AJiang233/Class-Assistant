@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 上报 Cookie 期间避免重复触发 */
     private var bindingInProgress = false
+    private var academicLoginGeneration = 0
 
     /**
      * 本次登录流程里是否**离开过教务主机**（去 CAS / 统一身份认证那几跳）。
@@ -1016,15 +1017,16 @@ class MainActivity : AppCompatActivity() {
         }
         // 每次开始新登录都重置回跳视图：上一次中途放弃时留下的值不能漏进这一次
         pendingReturnView = returnView.takeIf { it in ACADEMIC_RETURN_VIEWS } ?: "academic"
+        academicLoginGeneration++
         academicLogin = true
         bindingInProgress = false
         leftSchoolHost = false
         if (defaultUserAgent == null) defaultUserAgent = binding.webView.settings.userAgentString
         binding.webView.settings.userAgentString = DESKTOP_UA
         binding.webView.loadUrl(SCHOOL_ORIGIN)
-        Toast.makeText(this, "请登录教务系统，登录完成后会自动返回", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "请登录教务系统，登录后请核对身份并确认绑定", Toast.LENGTH_LONG).show()
         // 顺手拿现有 Cookie 试一次：教务会话还没过期的话（之前绑过、只是重装或换了设备）这一步
-        // 就直接绑好了，用户不必白登一遍。失败**不提示** —— 用户马上要看到登录页，这时弹一句
+        // 可以直接预览身份，无需重复登录。失败**不提示** —— 用户马上要看到登录页，这时弹一句
         // 「绑定失败」正是 issue #29 里那个让人以为坏了的提示
         uploadAcademicCookies(announceFailure = false)
     }
@@ -1036,26 +1038,57 @@ class MainActivity : AppCompatActivity() {
      *   （见 beginAcademicLogin）；走完 CAS 又被送回教务之后失败，才是真出了问题 —— 账号都认了，
      *   后端却仍拉不到数据，这时候得让用户知道。
      */
-    private fun uploadAcademicCookies(announceFailure: Boolean) {
-        if (bindingInProgress) return
-        val cookies = CookieManager.getInstance().getCookie(SCHOOL_ORIGIN)
-        if (cookies.isNullOrBlank()) return
+    private fun uploadAcademicCookies(announceFailure: Boolean, previewToken: String? = null) {
+        if (!academicLogin || bindingInProgress) return
         val token = Store.token(this) ?: return
+        val generation = academicLoginGeneration
+        val body = JSONObject()
+        val path = if (previewToken == null) {
+            val cookies = CookieManager.getInstance().getCookie(SCHOOL_ORIGIN)
+            if (cookies.isNullOrBlank()) return
+            body.put("cookies", cookies)
+            "/api/academic/bind/preview"
+        } else {
+            body.put("previewToken", previewToken).put("confirmed", true)
+            "/api/academic/bind"
+        }
         bindingInProgress = true
-
         Thread {
-            val body = JSONObject().put("cookies", cookies)
-            val res = Api.postJson("/api/academic/bind", token, body)
+            val res = Api.postJson(path, token, body)
             val parsed = (res as? Api.Res.Ok)?.body
-            val ok = parsed?.optBoolean("success") == true
+            val data = parsed?.optJSONObject("data")
+            val ok = parsed?.optBoolean("success") == true && data != null
             val message = when {
-                ok -> "教务系统绑定成功"
-                parsed != null -> parsed.optString("error").takeIf { it.isNotBlank() } ?: "绑定失败，请重试"
+                ok && previewToken != null && data?.optBoolean("bound") == true -> "教务系统绑定成功"
+                parsed != null -> parsed.optString("error").takeIf { it.isNotBlank() } ?: "请重新登录并确认身份"
                 res is Api.Res.Unauthorized -> "登录态已失效，请重新登录"
-                else -> "网络异常，绑定失败"
+                else -> "网络异常，请重试"
             }
             runOnUiThread {
-                if (ok) {
+                if (!academicLogin || generation != academicLoginGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                if (Store.token(this) != token) {
+                    bindingInProgress = false
+                    return@runOnUiThread
+                }
+                if (ok && previewToken == null && data != null) {
+                    val ticket = data.optString("previewToken")
+                    val number = data.optString("studentNo")
+                    val name = data.optString("realName").ifBlank { "未读取到姓名" }
+                    if (ticket.isNotBlank() && number.isNotBlank()) {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("确认教务系统身份")
+                            .setMessage("姓名：$name\n学号：$number\n\n请确认这是你的账号。取消不会改变已有绑定。")
+                            .setNegativeButton("取消") { _, _ -> cancelAcademicPreview() }
+                            .setOnCancelListener { cancelAcademicPreview() }
+                            .setPositiveButton("确认绑定") { _, _ ->
+                                bindingInProgress = false
+                                uploadAcademicCookies(true, ticket)
+                            }
+                            .show()
+                        return@runOnUiThread
+                    }
+                }
+                if (ok && previewToken != null && data?.optBoolean("bound") == true) {
                     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     finishAcademicLogin(true)
                     return@runOnUiThread
@@ -1071,14 +1104,20 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /** 只有用户明确取消才放弃流程。上报失败仍然停留在教务页，可继续登录。 */
+    private fun cancelAcademicPreview() {
+        finishAcademicLogin(false)
+    }
+
     /**
      * 结束教务登录流程：还原 UA 并回到门户（成功则落到 [pendingReturnView] 指定的视图）。
      *
-     * 只有两处调用：上报成功后（`success = true`）与用户按返回键放弃（`false`）。
+     * 成功后返回原视图，用户取消确认或按返回键时退出。
      * **上报失败不进这里** —— 失败就留在教务页继续等（issue #29），这条是那个 bug 的底线：
      * 只要失败还能走到这里，用户就会看到「点一下、什么都没做、直接失败」。
      */
     private fun finishAcademicLogin(success: Boolean) {
+        academicLoginGeneration++
         academicLogin = false
         bindingInProgress = false
         defaultUserAgent?.let { binding.webView.settings.userAgentString = it }
@@ -1209,7 +1248,7 @@ class MainActivity : AppCompatActivity() {
     /**
      * 检测学习通是否已经登录：i.chaoxing.com 的 Cookie 里出现 `_uid`。
      *
-     * 一旦检测到就启用「完成绑定」，并等 [CHAOXING_AUTO_FINISH_MS] 自动完成 —— 用户多半以为
+     * 一旦检测到就启用「预览身份」，并等 [CHAOXING_AUTO_FINISH_MS] 自动完成 —— 用户多半以为
      * 登录完自己会回去（和教务绑定那边一致），不必再回头找按钮。
      *
      * 防重复只靠 state 身份 + [ChaoxingLoginState.delivered]：延时任务可能在弹窗关掉之后才醒。
@@ -1247,7 +1286,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 用户点「完成绑定」（或检测到登录后自动触发）：把 Cookie 交给网页，然后关窗。
+     * 用户点「预览身份」（或检测到登录后自动触发）：把 Cookie 交给网页，然后关窗。
      *
      * 还要再读一次 Cookie：从检测成功到点按钮之间用户可能已经在学习通里点了退出。
      */
@@ -1502,7 +1541,7 @@ class MainActivity : AppCompatActivity() {
      *    「当前已登录：X」并启用按钮，**不自动完成** —— 否则用户什么都没做就会绑上一个
      *    不是自己的账号；
      * 3. 用户退出后重新登录同一账号时身份会回到基线值，此时同样只提示、不自动完成，
-     *    点「完成绑定」即可（比误绑他人账号安全得多）。
+     *    点「预览身份」即可（比误绑他人账号安全得多）。
      *
      * 检测到**本次**登录就启用按钮并等 [MOOC_AUTO_FINISH_MS] 自动完成（与教务 / 学习通一致）。
      */
@@ -1516,11 +1555,11 @@ class MainActivity : AppCompatActivity() {
                 moocState.alreadySignedInHinted = true
                 moocState.doneButton.isEnabled = true
                 // STUDY_INFO 里的账号是网易内部别名（yd.<hash>@163.com），不是用户本人的邮箱。
-                // 别名没有展示价值（真实姓名/学号由服务端绑定后读出），只说清「已登录」，别让用户以为登错号。
+                // 别名没有展示价值（真实姓名/学号由服务端预览时读出），只说清「已登录」，别让用户以为登错号。
                 moocState.hint.text = if (identity.displayName.isEmpty()) {
-                    "当前已登录：中国大学MOOC 账号（网易内部别名，绑定后会显示真实姓名和学号）。若是你的账号，可直接点「完成绑定」；要换账号请先在页面里退出登录。"
+                    "当前已登录：中国大学MOOC 账号（下一步可核对身份）。若是你的账号，可直接点「预览身份」；要换账号请先在页面里退出登录。"
                 } else {
-                    "当前已登录：${identity.displayName}。若是你的账号，可直接点「完成绑定」；要换账号请先在页面里退出登录。"
+                    "当前已登录：${identity.displayName}。若是你的账号，可直接点「预览身份」；要换账号请先在页面里退出登录。"
                 }
             }
             return
@@ -1544,7 +1583,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 用户点「完成绑定」（或检测到登录后自动触发）：把 Cookie 交给网页，然后关窗。
+     * 用户点「预览身份」（或检测到登录后自动触发）：把 Cookie 交给网页，然后关窗。
      *
      * 再读一次 Cookie：从检测成功到点按钮之间用户可能已经在 icourse163 里点了退出。
      */

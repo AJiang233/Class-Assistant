@@ -25,10 +25,11 @@ const PREFIX = '/api/academic/';
  *
  * 路由清单（方法与查询参数的含义见私有仓）：
  * - GET    /api/academic/status     绑定状态 + 已缓存学期
- * - POST   /api/academic/bind       绑定（body: { cookies }）
- * - POST   /api/academic/login      用学号+密码代登录（body: { student_id, password }）
+ * - POST   /api/academic/bind          确认预览（previewToken, confirmed, acknowledged?）
+ * - POST   /api/academic/bind/preview 校验会话并返回身份
+ * - POST   /api/academic/login/preview 学号密码登录后预览（student_id, password）
  * - POST   /api/academic/mfa/send   下发二次验证码（body: { token }）
- * - POST   /api/academic/mfa/verify 提交验证码完成绑定（body: { token, code }）
+ * - POST   /api/academic/mfa/verify/preview 验证后预览（token, code）
  * - DELETE /api/academic/bind       解绑并清缓存
  * - GET    /api/academic/timetable  课表（?xnxq= 学期，?refresh=1 强制重抓）
  * - GET    /api/academic/credits    学业达成 / 学分（?refresh=1 强制重抓）
@@ -150,6 +151,9 @@ function touchesAcademicSystem(method, url) {
 
   if (method === 'POST') {
     return path === PREFIX + 'bind'
+      || path === PREFIX + 'bind/preview'
+      || path === PREFIX + 'mfa/verify/preview'
+      || path === PREFIX + 'login/preview'
       || path === PREFIX + 'login'
       || path === PREFIX + 'mfa/send'
       || path === PREFIX + 'mfa/verify';

@@ -70,6 +70,7 @@ const PRECACHE = [
   '/assets/js/notices.js',
   '/assets/js/activities.js',
   '/assets/js/todos.js',
+  '/assets/js/bindingConfirmation.js',
   '/assets/js/academic.js',
   '/assets/js/forms.js',
   '/assets/js/account/core.js',
@@ -423,31 +424,42 @@ self.addEventListener('notificationclick', function (event) {
   const url = (event.notification.data && event.notification.data.url) || '/';
 
   event.waitUntil((async function () {
-    let target = url;
+    let target = self.location.origin + '/';
     try {
-      target = new URL(url, self.location.origin).href;
-    } catch (e) { /* 用原始值兜底 */ }
+      const parsed = new URL(url, self.location.origin);
+      if (parsed.origin === self.location.origin) target = parsed.href;
+    } catch (e) { /* 无效深链回首页 */ }
 
     const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of list) {
-      let sameOrigin = false;
+    // #87：只导航顶层窗口。旧内核没有 frameType 时只信任应用壳路径，
+    // 子页既可能单独打开，也可能在 iframe 内，无法区分时宁可新开。
+    const windows = list.filter(function (client) {
       try {
-        sameOrigin = new URL(client.url).origin === self.location.origin;
-      } catch (e) { /* client.url 为空时跳过 */ }
-      if (!sameOrigin) continue;
-
+        const page = new URL(client.url);
+        return page.origin === self.location.origin && (client.frameType === 'top-level'
+          || (!client.frameType && (page.pathname === '/' || page.pathname === '/index.html')));
+      } catch (e) { return false; }
+    });
+    windows.sort((a, b) => Number(b.frameType === 'top-level') - Number(a.frameType === 'top-level'));
+    for (const client of windows) {
       let navigated = false;
+      let focusTarget = client;
       if (typeof client.navigate === 'function') {
-        try { await client.navigate(target); navigated = true; } catch (e) { /* 继续走兜底 */ }
+        try {
+          const next = await client.navigate(target);
+          navigated = next !== null;
+          // 导航可能替换原文档，优先聚焦返回的新 WindowClient。
+          if (next && typeof next.focus === 'function') focusTarget = next;
+        } catch (e) { /* 继续走兜底 */ }
       }
       if (!navigated) {
         // 没有 client.navigate 的老内核（旧版 Safari）或导航失败：把目标地址交给页面自己跳
         // （postMessage 路由，见 app.js 的 message 监听；issue #84 项 11），否则只会 focus、
         // 页面停在旧页不跳详情
-        try { client.postMessage({ type: 'ca-shell-navigate', url: target }); } catch (e) {}
+        try { client.postMessage({ type: 'ca-shell-navigate', url: target }); } catch (e) { continue; }
       }
-      if (typeof client.focus === 'function') {
-        try { await client.focus(); return; } catch (e) { /* 继续试下一个窗口 */ }
+      if (typeof focusTarget.focus === 'function') {
+        try { await focusTarget.focus(); return; } catch (e) { /* 继续试下一个窗口 */ }
       }
     }
 
